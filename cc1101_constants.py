@@ -155,79 +155,73 @@ class CC1101Masks:
     DRATE_E = const(0x0F)  # Data rate exponent [3:0]
 
 
-class CC1101ModulationConfigs:
-    """Modulation‑dependent register settings."""
-
-    # Each entry maps a modulation to the required MODFM bits (MDMCFG2)
-    # and the FREND0 register value.
-    CONFIGS = {
-        CC1101Modulation.FSK_2: {"modfm": 0x00, "frend0": 0x10},
-        CC1101Modulation.GFSK:  {"modfm": 0x10, "frend0": 0x10},
-        CC1101Modulation.ASK:   {"modfm": 0x30, "frend0": 0x11},  # PA ramping disabled
-        CC1101Modulation.FSK_4: {"modfm": 0x40, "frend0": 0x10},
-        CC1101Modulation.MSK:   {"modfm": 0x70, "frend0": 0x10},
-    }
+# Modulation‑dependent register settings.
+# Each entry maps a modulation to the required MODFM bits (MDMCFG2)
+# and the FREND0 register value.
+CC1101ModulationConfigs = {
+    CC1101Modulation.FSK_2: {"modfm": 0x00, "frend0": 0x10},
+    CC1101Modulation.GFSK:  {"modfm": 0x10, "frend0": 0x10},
+    CC1101Modulation.ASK:   {"modfm": 0x30, "frend0": 0x11},  # PA ramping disabled
+    CC1101Modulation.FSK_4: {"modfm": 0x40, "frend0": 0x10},
+    CC1101Modulation.MSK:   {"modfm": 0x70, "frend0": 0x10},
+}
 
 
-class CC1101BandConfigs:
-    """Frequency‑band dependent calibration and power table data."""
-
-    # Pre‑computed values for the four frequency bands (300‑348, 378‑464,
-    # 779‑899.99, 900‑928 MHz).
-    CONFIGS = [
-        {
-            "min": 300,
-            "max": 348,
-            "cal_range": (24, 28),          # FSCTRL0 min/max
-            "pa_table": [0x12, 0x0D, 0x1C, 0x34, 0x51, 0x85, 0xCB, 0xC2],
-            "test0_low": 0x0B,              # Below 322.88 MHz
-            "test0_high": 0x09,             # Above 322.88 MHz
-            "band_index": 1,
-        },
-        {
-            "min": 378,
-            "max": 464,
-            "cal_range": (31, 38),
-            "pa_table": [0x12, 0x0E, 0x1D, 0x34, 0x60, 0x84, 0xC8, 0xC0],
-            "test0_low": 0x0B,              # Below 430.5 MHz
-            "test0_high": 0x09,             # Above 430.5 MHz
-            "band_index": 2,
-        },
-        {
-            "min": 779,
-            "max": 899.99,
-            "cal_range": (65, 76),
-            "pa_table": [0x03, 0x17, 0x1D, 0x26, 0x37, 0x50, 0x86, 0xCD],
-            "test0_low": 0x0B,              # Below 861 MHz
-            "test0_high": 0x09,             # Above 861 MHz
-            "band_index": 3,
-        },
-        {
-            "min": 900,
-            "max": 928,
-            "cal_range": (77, 79),
-            "pa_table": [0x03, 0x0E, 0x1E, 0x27, 0x38, 0x8E, 0x84, 0xCC],
-            "test0_low": 0x09,              # Entire band uses test0_high
-            "test0_high": 0x09,
-            "band_index": 4,
-        },
-    ]
+# Frequency‑band dependent calibration and power table data.
+# Pre‑computed values for the four frequency bands (300‑348, 378‑464,
+# 779‑899.99, 900‑928 MHz).
+CC1101BandConfigs = [
+    {
+        "min": 300,
+        "max": 348,
+        "cal_range": (24, 28),          # FSCTRL0 min/max
+        "pa_table": [0x12, 0x0D, 0x1C, 0x34, 0x51, 0x85, 0xCB, 0xC2],
+        "test0_low": 0x0B,              # Below 322.88 MHz
+        "test0_high": 0x09,             # Above 322.88 MHz
+        "band_index": 1,
+    },
+    {
+        "min": 378,
+        "max": 464,
+        "cal_range": (31, 38),
+        "pa_table": [0x12, 0x0E, 0x1D, 0x34, 0x60, 0x84, 0xC8, 0xC0],
+        "test0_low": 0x0B,              # Below 430.5 MHz
+        "test0_high": 0x09,             # Above 430.5 MHz
+        "band_index": 2,
+    },
+    {
+        "min": 779,
+        "max": 899.99,
+        "cal_range": (65, 76),
+        "pa_table": [0x03, 0x17, 0x1D, 0x26, 0x37, 0x50, 0x86, 0xCD],
+        "test0_low": 0x0B,              # Below 861 MHz
+        "test0_high": 0x09,             # Above 861 MHz
+        "band_index": 3,
+    },
+    {
+        "min": 900,
+        "max": 928,
+        "cal_range": (77, 79),
+        "pa_table": [0x03, 0x0E, 0x1E, 0x27, 0x38, 0x8E, 0x84, 0xCC],
+        "test0_low": 0x09,              # Entire band uses test0_high
+        "test0_high": 0x09,
+        "band_index": 4,
+    },
+]
 
 
-class CC1101PowerLevels:
-    """Mapping from desired output power (dBm) to PATABLE index."""
-
-    # The PA table contains several levels; the following thresholds select
-    # the appropriate index (0‑7). Values above 12 dBm are clamped to index 7.
-    LEVELS = [
-        (-30, 0),
-        (-20, 1),
-        (-15, 2),
-        (-10, 3),
-        (0,   4),
-        (5,   5),
-        (7,   6),
-        (10,  7),
-        (12,  7),
-        (float('inf'), 7)
-    ]
+# Mapping from desired output power (dBm) to PATABLE index.
+# The PA table contains several levels; the following thresholds select
+# the appropriate index (0‑7). Values above 12 dBm are clamped to index 7.
+CC1101PowerLevels = [
+    (-30, 0),
+    (-20, 1),
+    (-15, 2),
+    (-10, 3),
+    (0,   4),
+    (5,   5),
+    (7,   6),
+    (10,  7),
+    (12,  7),
+    (float('inf'), 7)
+]

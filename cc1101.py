@@ -196,7 +196,7 @@ class CC1101:
         # Validate user parameters before touching hardware
         if not 300 <= frequency_mhz <= 928:
             raise CC1101ParameterError(f"Frequency {frequency_mhz} MHz out of range (300-928)")
-        if modulation not in CC1101ModulationConfigs.CONFIGS:
+        if modulation not in CC1101ModulationConfigs:
             raise CC1101ParameterError(f"Invalid modulation {modulation}")
         if not 0 <= channel <= 255:
             raise CC1101ParameterError(f"Channel {channel} out of range (0-255)")
@@ -289,7 +289,7 @@ class CC1101:
         """
         # Determine which frequency band we are in
         band_cfg = None
-        for cfg in CC1101BandConfigs.CONFIGS:
+        for cfg in CC1101BandConfigs:
             if cfg["min"] <= self._frequency_mhz <= cfg["max"]:
                 band_cfg = cfg
                 break
@@ -337,7 +337,7 @@ class CC1101:
         This is useful if the default calibration values are not optimal
         for your particular crystal or layout.
         """
-        for cfg in CC1101BandConfigs.CONFIGS:
+        for cfg in CC1101BandConfigs:
             if cfg["band_index"] == band:
                 cfg["cal_range"] = (start, end)
                 break
@@ -358,11 +358,11 @@ class CC1101:
         Updates MDMCFG2.MODFM, FREND0, and reloads the PA table because
         ASK requires a different PATABLE layout.
         """
-        if modulation not in CC1101ModulationConfigs.CONFIGS:
+        if modulation not in CC1101ModulationConfigs:
             raise CC1101ParameterError(f"Invalid modulation {modulation}")
 
         self._modulation = modulation
-        cfg = CC1101ModulationConfigs.CONFIGS[modulation]
+        cfg = CC1101ModulationConfigs[modulation]
 
         # Replace the MODFM field, preserve other bits
         mdmcfg2 = self._read_register(CC1101Registers.MDMCFG2)
@@ -421,7 +421,7 @@ class CC1101:
     def set_preamble_len(self, length_code):
         """
         Set preamble length.
-
+            for threshold, index in CC1101PowerLevels:
         The actual length = 4^(length_code+1) bytes.
         Acceptable values: 0..7.
         """
@@ -670,7 +670,7 @@ class CC1101:
 
         # Identify current frequency band to get the correct PA table
         band_cfg = None
-        for cfg in CC1101BandConfigs.CONFIGS:
+        for cfg in CC1101BandConfigs:
             if cfg["min"] <= self._frequency_mhz <= cfg["max"]:
                 band_cfg = cfg
                 break
@@ -682,7 +682,7 @@ class CC1101:
 
         # Map desired power (dBm) to an index into the band's PA table
         idx = 4  # default ~0 dBm
-        for threshold, index in CC1101PowerLevels.LEVELS:
+        for threshold, index in CC1101PowerLevels:
             if power_dbm <= threshold:
                 idx = index
                 break
