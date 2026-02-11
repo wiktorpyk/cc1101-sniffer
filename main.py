@@ -7,7 +7,7 @@ Captures over-the-air packets and writes them to PCAP files.
 
 import time
 import sys
-from cc1101 import CC1101
+from cc1101 import CC1101, CC1101InitializationError
 from pcap_writer import PCAPWriter
 from config import config
 from ui import UI
@@ -35,14 +35,17 @@ class RFSniffer:
         
         # Initialize and configure the radio with current settings
         freq_mhz = config.frequency / 1000000.0  # Convert Hz to MHz
-        self.radio.init(
-            frequency=freq_mhz,
-            modulation=config.modulation,
-            channel=0,
-            power=12
-        )
-        
-        print("CC1101 initialized successfully")
+        try:
+            self.radio.initialize(
+                frequency_mhz=freq_mhz,
+                modulation=config.modulation,
+                channel=0,
+                power_dbm=12
+            )
+            print("CC1101 initialized successfully")
+        except CC1101InitializationError as e:
+            print(f"Warning: {e}")
+            print("Continuing without CC1101 initialization...")
         time.sleep(1)
             
     def start_capture(self):
@@ -61,8 +64,8 @@ class RFSniffer:
         pcap.open()
         
         try:
-            # Enter RX mode
-            self.radio.set_rx()
+            # Enter RX mode (updated method name)
+            self.radio.set_receive_mode()
             
             start_time = time.time()
             last_stats_update = time.time()
@@ -96,8 +99,8 @@ class RFSniffer:
                 if current_time - last_stats_update >= 1.0:
                     stats = pcap.get_stats()
                     
-                    # Move cursor up 10 lines to reach first stats line
-                    print("\033[9A", end="") # A = move cursor up
+                    # Move cursor up 9 lines to reach first stats line
+                    print("\033[9A", end="")
                     
                     # Reprint stats lines
                     print(f" Frequency     : {config.get_frequency_mhz()} MHz")
@@ -109,8 +112,8 @@ class RFSniffer:
                     print(f" File          : {filename}")
                     
                     # Move cursor back to where it was (just after the prompt)
-                    print("\033[2B", end="") # B = move cursor down
-                    print("\r", end="")  # Return to start of line
+                    print("\033[2B", end="")
+                    print("\r", end="")
                     
                     last_stats_update = current_time
                     
@@ -121,8 +124,8 @@ class RFSniffer:
             print("\n\nStopping capture...")
             
         finally:
-            # Exit RX mode and return to idle
-            self.radio.set_idle()
+            # Exit RX mode and return to idle (updated method name)
+            self.radio.set_idle_mode()
             
             # Close PCAP file
             pcap.close()
@@ -218,7 +221,6 @@ class RFSniffer:
 
 def main():
     """Application entry point"""
-    
     sniffer = RFSniffer()
     sniffer.run()
 

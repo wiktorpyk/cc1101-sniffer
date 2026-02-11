@@ -4,7 +4,7 @@ Handles loading and saving settings to settings.toml
 """
 
 import os
-from cc1101 import MOD_GFSK, MOD_ASK, MOD_MSK
+from cc1101_constants import CC1101Modulation
 
 
 class Config:
@@ -14,7 +14,7 @@ class Config:
     
     # Default settings
     DEFAULT_FREQUENCY = 433920000  # 433.92 MHz
-    DEFAULT_MODULATION = MOD_ASK
+    DEFAULT_MODULATION = CC1101Modulation.ASK
     
     # Preset frequencies (in Hz)
     FREQ_433_92 = 433920000
@@ -60,11 +60,11 @@ class Config:
                             try:
                                 # Convert string to integer value
                                 if value == 'MOD_GFSK' or value == '1':
-                                    self.modulation = MOD_GFSK
+                                    self.modulation = CC1101Modulation.GFSK
                                 elif value == 'MOD_ASK' or value == '2':
-                                    self.modulation = MOD_ASK
+                                    self.modulation = CC1101Modulation.ASK
                                 elif value == 'MOD_MSK' or value == '4':
-                                    self.modulation = MOD_MSK
+                                    self.modulation = CC1101Modulation.MSK
                                 else:
                                     self.modulation = int(value)
                             except (ValueError, TypeError):
@@ -117,19 +117,9 @@ class Config:
         Set modulation type
         
         Args:
-            modulation: Modulation constant (MOD_GFSK, MOD_ASK, MOD_MSK, etc.)
+            modulation: Modulation constant (CC1101Modulation.GFSK, CC1101Modulation.ASK, etc.)
         """
         self.modulation = modulation
-        
-    def set_modulation(self, modulation):
-        """
-        Set modulation type
-        
-        Args:
-            modulation: One of MOD_GFSK, MOD_ASK_OOK, MOD_MSK
-        """
-        if modulation in [MOD_GFSK, MOD_ASK_OOK, MOD_MSK]:
-            self.modulation = modulation
 
 
 # Global configuration instance

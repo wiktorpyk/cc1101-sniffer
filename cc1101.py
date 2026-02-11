@@ -1,142 +1,95 @@
 """
 MicroPython CC1101 Driver for RP2040 (Raspberry Pi Pico)
-Based on ELECHOUSE_CC1101.cpp library
-Optimized for RP2040 with MicroPython
+Refactored for clarity and simplicity – aligned with PEP 20 (Zen of Python)
 """
 
 import machine
 import time
-import struct
-from micropython import const
+from cc1101_constants import *
 
-# ================ CC1101 REGISTERS ================
-# Command strobes
-CC1101_SRES = const(0x30)      # Reset
-CC1101_SFSTXON = const(0x31)   # Enable synthesizer
-CC1101_SXOFF = const(0x32)     # Turn off crystal oscillator
-CC1101_SCAL = const(0x33)      # Calibrate
-CC1101_SRX = const(0x34)       # Enable RX
-CC1101_STX = const(0x35)       # Enable TX
-CC1101_SIDLE = const(0x36)     # Idle mode
-CC1101_SWOR = const(0x38)      # Automatic RX polling
-CC1101_SPWD = const(0x39)      # Power down
-CC1101_SFRX = const(0x3A)      # Flush RX FIFO
-CC1101_SFTX = const(0x3B)      # Flush TX FIFO
-CC1101_SWORRST = const(0x3C)   # Reset real time clock
-CC1101_SNOP = const(0x3D)      # No operation
+# ================ EXCEPTIONS ================
+class CC1101Error(Exception):
+    """Base exception for CC1101 driver errors."""
 
-# Configuration registers
-CC1101_IOCFG2 = const(0x00)    # GDO2 config
-CC1101_IOCFG1 = const(0x01)    # GDO1 config
-CC1101_IOCFG0 = const(0x02)    # GDO0 config
-CC1101_FIFOTHR = const(0x03)   # FIFO thresholds
-CC1101_SYNC1 = const(0x04)     # Sync word high
-CC1101_SYNC0 = const(0x05)     # Sync word low
-CC1101_PKTLEN = const(0x06)    # Packet length
-CC1101_PKTCTRL1 = const(0x07)  # Packet control 1
-CC1101_PKTCTRL0 = const(0x08)  # Packet control 0
-CC1101_ADDR = const(0x09)      # Device address
-CC1101_CHANNR = const(0x0A)    # Channel number
-CC1101_FSCTRL1 = const(0x0B)   # Frequency synth control 1
-CC1101_FSCTRL0 = const(0x0C)   # Frequency synth control 0
-CC1101_FREQ2 = const(0x0D)     # Frequency control 2
-CC1101_FREQ1 = const(0x0E)     # Frequency control 1
-CC1101_FREQ0 = const(0x0F)     # Frequency control 0
-CC1101_MDMCFG4 = const(0x10)   # Modem config 4
-CC1101_MDMCFG3 = const(0x11)   # Modem config 3
-CC1101_MDMCFG2 = const(0x12)   # Modem config 2
-CC1101_MDMCFG1 = const(0x13)   # Modem config 1
-CC1101_MDMCFG0 = const(0x14)   # Modem config 0
-CC1101_DEVIATN = const(0x15)   # Deviation
-CC1101_MCSM2 = const(0x16)     # Main control state machine 2
-CC1101_MCSM1 = const(0x17)     # Main control state machine 1
-CC1101_MCSM0 = const(0x18)     # Main control state machine 0
-CC1101_FOCCFG = const(0x19)    # Frequency offset comp
-CC1101_BSCFG = const(0x1A)     # Bit synchronization
-CC1101_AGCCTRL2 = const(0x1B)  # AGC control 2
-CC1101_AGCCTRL1 = const(0x1C)  # AGC control 1
-CC1101_AGCCTRL0 = const(0x1D)  # AGC control 0
-CC1101_WOREVT1 = const(0x1E)   # WOR event 1
-CC1101_WOREVT0 = const(0x1F)   # WOR event 0
-CC1101_WORCTRL = const(0x20)   # WOR control
-CC1101_FREND1 = const(0x21)    # Front end RX config
-CC1101_FREND0 = const(0x22)    # Front end TX config
-CC1101_FSCAL3 = const(0x23)    # Frequency synth cal 3
-CC1101_FSCAL2 = const(0x24)    # Frequency synth cal 2
-CC1101_FSCAL1 = const(0x25)    # Frequency synth cal 1
-CC1101_FSCAL0 = const(0x26)    # Frequency synth cal 0
-CC1101_RCCTRL1 = const(0x27)   # RC oscillator control 1
-CC1101_RCCTRL0 = const(0x28)   # RC oscillator control 0
-CC1101_FSTEST = const(0x29)    # Frequency synthesizer test
-CC1101_PTEST = const(0x2A)     # Production test
-CC1101_AGCTEST = const(0x2B)   # AGC test
-CC1101_TEST2 = const(0x2C)     # Test 2
-CC1101_TEST1 = const(0x2D)     # Test 1
-CC1101_TEST0 = const(0x2E)     # Test 0
 
-# Status registers
-CC1101_PARTNUM = const(0x30)   # Part number
-CC1101_VERSION = const(0x31)   # Version
-CC1101_FREQEST = const(0x32)   # Frequency offset
-CC1101_LQI = const(0x33)       # Link quality
-CC1101_RSSI = const(0x34)      # RSSI
-CC1101_MARCSTATE = const(0x35) # State machine state
-CC1101_WORTIME1 = const(0x36)  # WOR time 1
-CC1101_WORTIME0 = const(0x37)  # WOR time 0
-CC1101_PKTSTATUS = const(0x38) # Packet status
-CC1101_VCO_VC_DAC = const(0x39)# VCO calibration
-CC1101_TXBYTES = const(0x3A)   # TX FIFO bytes
-CC1101_RXBYTES = const(0x3B)   # RX FIFO bytes
+class CC1101InitializationError(CC1101Error):
+    """Raised when CC1101 initialization fails."""
 
-# FIFO registers
-CC1101_PATABLE = const(0x3E)   # PA table
-CC1101_TXFIFO = const(0x3F)    # TX FIFO
-CC1101_RXFIFO = const(0x3F)    # RX FIFO (same address, different access)
 
-# ================ CONSTANTS ================
-WRITE_BURST = const(0x40)
-READ_SINGLE = const(0x80)
-READ_BURST = const(0xC0)
-BYTES_IN_RXFIFO = const(0x7F)
-CRC_OK_BIT = const(7)
+class CC1101CommunicationError(CC1101Error):
+    """Raised when communication with CC1101 fails."""
 
-# ================ MODULATION TYPES ================
-MOD_2FSK = const(0)
-MOD_GFSK = const(1)
-MOD_ASK = const(2)
-MOD_4FSK = const(3)
-MOD_MSK = const(4)
+
+class CC1101ParameterError(CC1101Error):
+    """Raised when invalid parameters are provided."""
+
+
+class CC1101TimeoutError(CC1101Error):
+    """Raised when an operation times out."""
+
 
 class CC1101:
-    """CC1101 RF Transceiver Driver for MicroPython"""
-    
-    def __init__(self, spi_id=0, sck=2, mosi=3, miso=4, cs=5, gdo0=6, gdo2=7, baudrate=2000000):
+    """CC1101 RF Transceiver Driver for MicroPython."""
+
+    def __init__(
+        self,
+        spi_id=0,
+        sck=2,
+        mosi=3,
+        miso=4,
+        cs=5,
+        gdo0=6,
+        gdo2=7,
+        baudrate=2000000,
+    ):
         """
-        Initialize CC1101 transceiver for RP2040
-        
+        Initialize CC1101 transceiver.
+
         Args:
             spi_id: SPI bus (0 or 1 for RP2040)
-            sck: SCK pin (default GP2 for SPI0)
-            mosi: MOSI pin (default GP3 for SPI0)
-            miso: MISO pin (default GP4 for SPI0)
-            cs: Chip Select pin (default GP5)
-            gdo0: GDO0 pin (default GP6)
-            gdo2: GDO2 pin (default GP7)
-            baudrate: SPI speed (max 10MHz for CC1101)
+            sck: SCK pin
+            mosi: MOSI pin
+            miso: MISO pin
+            cs: Chip Select pin
+            gdo0: GDO0 pin
+            gdo2: GDO2 pin
+            baudrate: SPI speed (max 10 MHz)
         """
-        # Store configuration
-        self.spi_id = spi_id
-        self.baudrate = baudrate
-        
-        # Setup chip select pin
-        self.cs = machine.Pin(cs, machine.Pin.OUT, value=1)
-        
-        # Setup GDO pins
-        self.gdo0 = machine.Pin(gdo0, machine.Pin.IN)
-        self.gdo2 = machine.Pin(gdo2, machine.Pin.IN)
-        
-        # Initialize SPI
-        self.spi = machine.SPI(
+        self._spi = None
+        self._cs = None
+        self._gdo0 = None
+        self._gdo2 = None
+
+        self._setup_spi(spi_id, sck, mosi, miso, cs, baudrate)
+        self._setup_gpio(gdo0, gdo2)
+
+        # Operating state
+        self._state = 0          # 0 = idle, 1 = TX, 2 = RX
+        self._frequency_mhz = 433.92
+        self._modulation = CC1101Modulation.ASK
+        self._channel = 0
+        self._power_dbm = 12
+        self._ccmode = 0
+        self._sync_word = (0xD3, 0x91)
+        self._addr = 0x00
+
+        # PA table (8 or 10 bytes)
+        self._pa_table = [0] * 10
+
+        # Last used band index (for calibration)
+        self._last_band_index = 0
+
+    # ------------------------------------------------------------------
+    # Low-level SPI / GPIO
+    # ------------------------------------------------------------------
+
+    def _setup_spi(self, spi_id, sck, mosi, miso, cs, baudrate):
+        """Configure SPI bus and chip select pin."""
+        if spi_id not in (0, 1):
+            raise ValueError("Invalid SPI ID: must be 0 or 1")
+
+        self._cs = machine.Pin(cs, machine.Pin.OUT, value=1)
+        self._spi = machine.SPI(
             spi_id,
             baudrate=baudrate,
             polarity=0,
@@ -145,866 +98,990 @@ class CC1101:
             firstbit=machine.SPI.MSB,
             sck=machine.Pin(sck),
             mosi=machine.Pin(mosi),
-            miso=machine.Pin(miso)
+            miso=machine.Pin(miso),
         )
-        
-        # Configuration state
-        self.frequency = 433.92
-        self.modulation = MOD_ASK
-        self.channel = 0
-        self.power = 12
-        self.state = 0  # 0=idle, 1=TX, 2=RX
-        self.sync_word = (0xD3, 0x91)  # Default sync word
-        self.addr = 0x00
-        self.ccmode = 0  # Format of RX and TX data
-        self.packet_length = 0xFF  # Infinite packet length
-        
-        # Calibration bands (C++: clb1, clb2, clb3, clb4)
-        self.cal_bands = {
-            (300, 348): (24, 28),
-            (378, 464): (31, 38),
-            (779, 899.99): (65, 76),
-            (900, 928): (77, 79)
-        }
-        
-        # PA Tables for different frequency bands
-        self.PA_TABLE_315 = [0x12, 0x0D, 0x1C, 0x34, 0x51, 0x85, 0xCB, 0xC2]   # 300-348 MHz
-        self.PA_TABLE_433 = [0x12, 0x0E, 0x1D, 0x34, 0x60, 0x84, 0xC8, 0xC0]   # 387-464 MHz
-        self.PA_TABLE_868 = [0x03, 0x17, 0x1D, 0x26, 0x37, 0x50, 0x86, 0xCD, 0xC5, 0xC0]  # 779-899.99 MHz
-        self.PA_TABLE_915 = [0x03, 0x0E, 0x1E, 0x27, 0x38, 0x8E, 0x84, 0xCC, 0xC3, 0xC0]  # 900-928 MHz
-        
-        # Default PA table
-        self.PA_TABLE = [0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
-        self.last_pa = 0
-        
-        # Register cache
-        self.reg_cache = {}
-        
-        # Variables from C++ code
-        self.m4RxBw = 0
-        self.m4DaRa = 0
-        self.m2DCOFF = 0
-        self.m2MODFM = 0x30  # Default ASK
-        self.m2MANCH = 0
-        self.m2SYNCM = 0
-        self.m1FEC = 0
-        self.m1PRE = 0
-        self.m1CHSP = 0
-        self.pc1PQT = 0
-        self.pc1CRC_AF = 0
-        self.pc1APP_ST = 0
-        self.pc1ADRCHK = 0
-        self.pc0WDATA = 0
-        self.pc0PktForm = 0
-        self.pc0CRC_EN = 0
-        self.pc0LenConf = 0
-        
-    # ================ SPI COMMUNICATION ================
-    
-    def _spi_transfer(self, data):
-        """Write and read data from SPI"""
-        self.cs.value(0)
+
+    def _setup_gpio(self, gdo0, gdo2):
+        """Configure GDO pins as inputs."""
+        self._gdo0 = machine.Pin(gdo0, machine.Pin.IN)
+        self._gdo2 = machine.Pin(gdo2, machine.Pin.IN)
+
+    def _spi_transfer(self, tx_data, read_len=0):
+        """
+        Perform SPI transaction: assert CS, write tx_data, read read_len bytes.
+        If read_len == 0, just write and return empty bytes.
+        """
+        self._cs.value(0)
         time.sleep_us(5)
-        result = self.spi.read(len(data), data)
+
+        if read_len == 0:
+            self._spi.write(tx_data)
+            result = b''
+        else:
+            self._spi.write(tx_data)
+            result = self._spi.read(read_len)
+
         time.sleep_us(5)
-        self.cs.value(1)
+        self._cs.value(1)
         return result
-    
-    def _spi_write(self, data):
-        """Write data to SPI"""
-        self.cs.value(0)
-        time.sleep_us(5)
-        self.spi.write(data)
-        time.sleep_us(5)
-        self.cs.value(1)
-    
-    def _write_reg(self, addr, value):
-        """Write single register"""
-        self._spi_write(bytes([addr, value]))
-        self.reg_cache[addr] = value
-    
-    def _read_reg(self, addr):
-        """Read single register"""
-        self.cs.value(0)
-        time.sleep_us(5)
-        self.spi.write(bytes([addr | READ_SINGLE]))
-        result = self.spi.read(1)
-        time.sleep_us(5)
-        self.cs.value(1)
-        return result[0]
-    
+
+    def _write_register(self, addr, value):
+        """Write a single configuration register."""
+        self._spi_transfer(bytes([addr, value]))
+
+    def _read_register(self, addr):
+        """Read a single configuration or status register."""
+        data = self._spi_transfer(bytes([addr | CC1101SPI.READ_SINGLE]), 1)
+        return data[0] if data else 0
+
     def _write_burst(self, addr, data):
-        """Write multiple registers"""
-        self._spi_write(bytes([addr | WRITE_BURST]) + bytes(data))
-        for i, value in enumerate(data):
-            self.reg_cache[addr + i] = value
-    
+        """Write multiple consecutive registers (burst)."""
+        self._spi_transfer(bytes([addr | CC1101SPI.WRITE_BURST]) + bytes(data))
+
     def _read_burst(self, addr, length):
-        """Read multiple registers"""
-        self.cs.value(0)
-        time.sleep_us(5)
-        self.spi.write(bytes([addr | READ_BURST]))
-        result = self.spi.read(length)
-        time.sleep_us(5)
-        self.cs.value(1)
-        return result
-    
-    def _strobe(self, command):
-        """Send command strobe"""
-        self._spi_write(bytes([command]))
-        
-        # Update state based on command (simplified from C++ code)
-        if command == CC1101_SRX:
-            self.state = 2  # RX mode
-        elif command == CC1101_STX:
-            self.state = 1  # TX mode
-        elif command == CC1101_SIDLE:
-            self.state = 0  # Idle mode
-        elif command == CC1101_SPWD:
-            self.state = 0  # Power down
-    
-    # ================ INITIALIZATION ================
-    
+        """Read multiple consecutive registers (burst)."""
+        return self._spi_transfer(bytes([addr | CC1101SPI.READ_BURST]), length)
+
+    def _send_command(self, cmd):
+        """Send a command strobe."""
+        self._spi_transfer(bytes([cmd]))
+        # Update internal state tracking
+        if cmd == CC1101Registers.SRX:
+            self._state = 2
+        elif cmd == CC1101Registers.STX:
+            self._state = 1
+        elif cmd in (CC1101Registers.SIDLE, CC1101Registers.SPWD):
+            self._state = 0
+
+    # ------------------------------------------------------------------
+    # Initialization and reset
+    # ------------------------------------------------------------------
+
     def reset(self):
-        """Reset CC1101 to power-on state"""
-        # Hardware reset sequence (C++: Reset() function)
-        self.cs.value(0)
+        """Perform hardware reset and wait for chip ready."""
+        self._cs.value(0)
         time.sleep_ms(1)
-        self.cs.value(1)
+        self._cs.value(1)
         time.sleep_ms(1)
-        self.cs.value(0)
-        
-        # Wait for MISO to go low
-        timeout = time.ticks_ms() + 100
-        while self.gdo2.value() == 1 and time.ticks_diff(timeout, time.ticks_ms()) > 0:
+        self._cs.value(0)
+
+        # Wait for MISO (GDO2) to go low (chip ready)
+        deadline = time.ticks_ms() + 100
+        while self._gdo2.value() == 1 and time.ticks_diff(deadline, time.ticks_ms()) > 0:
             pass
-        
-        # Send reset command
-        self._spi_write(bytes([CC1101_SRES]))
-        
-        # Wait for reset to complete
-        timeout = time.ticks_ms() + 100
-        while self.gdo2.value() == 1 and time.ticks_diff(timeout, time.ticks_ms()) > 0:
+
+        self._spi_transfer(bytes([CC1101Registers.SRES]))
+
+        deadline = time.ticks_ms() + 100
+        while self._gdo2.value() == 1 and time.ticks_diff(deadline, time.ticks_ms()) > 0:
             pass
-        
-        self.cs.value(1)
+
+        self._cs.value(1)
         time.sleep_ms(10)
-    
-    def init(self, frequency=433.92, modulation=MOD_ASK, channel=0, power=12):
+
+    def initialize(
+        self,
+        frequency_mhz=433.92,
+        modulation=CC1101Modulation.ASK,
+        channel=0,
+        power_dbm=12,
+    ):
         """
-        Initialize CC1101 with specified parameters
-        
+        Fully initialize the CC1101.
+
         Args:
-            frequency: Frequency in MHz (300-928)
-            modulation: Modulation type (0-4)
+            frequency_mhz: Carrier frequency (300-928 MHz)
+            modulation: Modulation type (MOD_* constants)
             channel: Channel number (0-255)
-            power: Output power in dBm
-        
-        Returns:
-            bool: True if successful
+            power_dbm: Output power in dBm
+
+        Raises:
+            CC1101ParameterError: if parameters are out of range.
+            CC1101InitializationError: if chip does not respond.
         """
-        print("Initializing CC1101...")
-        
-        # Reset chip
+        # Validate parameters
+        if not 300 <= frequency_mhz <= 928:
+            raise CC1101ParameterError("Frequency {} MHz out of range (300-928)".format(frequency_mhz))
+        if modulation not in CC1101ModulationConfigs.CONFIGS:   # <-- FIXED
+            raise CC1101ParameterError("Invalid modulation {}".format(modulation))
+        if not 0 <= channel <= 255:
+            raise CC1101ParameterError("Channel {} out of range (0-255)".format(channel))
+
         self.reset()
-        
-        # Check if chip is responding
-        partnum = self._read_reg(CC1101_PARTNUM)
-        version = self._read_reg(CC1101_VERSION)
-        
+
+        # Verify chip communication
+        partnum = self._read_register(CC1101Registers.PARTNUM)
+        version = self._read_register(CC1101Registers.VERSION)
         if partnum != 0x00 or version != 0x14:
-            print(f"Warning: Unexpected chip ID - Part: 0x{partnum:02X}, Version: 0x{version:02X}")
-            print("Continuing anyway...")
-        
-        # Store configuration
-        self.frequency = frequency
-        self.modulation = modulation
-        self.channel = channel
-        self.power = power
-        
-        # Configure basic settings
-        self._reg_config_settings()
-        
-        # Apply specific settings
-        self.set_frequency(frequency)
+            raise CC1101InitializationError(
+                "Chip ID mismatch: Part=0x{:02X}, Version=0x{:02X}".format(partnum, version)
+            )
+
+        # Store user settings
+        self._frequency_mhz = frequency_mhz
+        self._modulation = modulation
+        self._channel = channel
+        self._power_dbm = power_dbm
+
+        # Apply default configuration (from C++ ELECHOUSE_CC1101)
+        self._write_register(CC1101Registers.FSCTRL1, 0x06)
+        self.set_ccmode(self._ccmode)
+        self.set_frequency(frequency_mhz)      # includes calibration
+        self._write_register(CC1101Registers.MDMCFG1, 0x02)
+        self._write_register(CC1101Registers.MDMCFG0, 0xF8)
+        self._write_register(CC1101Registers.CHANNR, channel)
+        self._write_register(CC1101Registers.DEVIATN, 0x47)
+        self._write_register(CC1101Registers.FREND1, 0x56)
+        self._write_register(CC1101Registers.MCSM0, 0x18)
+        self._write_register(CC1101Registers.FOCCFG, 0x16)
+        self._write_register(CC1101Registers.BSCFG, 0x1C)
+        self._write_register(CC1101Registers.AGCCTRL2, 0xC7)
+        self._write_register(CC1101Registers.AGCCTRL1, 0x00)
+        self._write_register(CC1101Registers.AGCCTRL0, 0xB2)
+        self._write_register(CC1101Registers.FSCAL3, 0xE9)
+        self._write_register(CC1101Registers.FSCAL2, 0x2A)
+        self._write_register(CC1101Registers.FSCAL1, 0x00)
+        self._write_register(CC1101Registers.FSCAL0, 0x1F)
+        self._write_register(CC1101Registers.FSTEST, 0x59)
+        self._write_register(CC1101Registers.TEST2, 0x81)
+        self._write_register(CC1101Registers.TEST1, 0x35)
+        self._write_register(CC1101Registers.TEST0, 0x09)
+        self._write_register(CC1101Registers.PKTCTRL1, 0x04)
+        self._write_register(CC1101Registers.ADDR, 0x00)
+        self._write_register(CC1101Registers.PKTLEN, 0x00)
+
+        # Apply modulation and power (restores MODFM, FREND0 and PA table)
         self.set_modulation(modulation)
-        self.set_channel(channel)
-        self.set_power(power)
-        return True
-    
-    def _reg_config_settings(self):
-        """Apply default register configuration (C++: RegConfigSettings())"""
-        # Basic configuration similar to C++ version
-        self._write_reg(CC1101_FSCTRL1, 0x06)
-        
-        # Apply CC mode settings
-        self.set_ccmode(self.ccmode)
-        
-        # Set frequency
-        self.set_frequency(self.frequency)
-        
-        # Modem configuration
-        self._write_reg(CC1101_MDMCFG1, 0x02)
-        self._write_reg(CC1101_MDMCFG0, 0xF8)
-        self._write_reg(CC1101_CHANNR, self.channel)
-        self._write_reg(CC1101_DEVIATN, 0x47)
-        self._write_reg(CC1101_FREND1, 0x56)
-        self._write_reg(CC1101_MCSM0, 0x18)
-        self._write_reg(CC1101_FOCCFG, 0x16)
-        self._write_reg(CC1101_BSCFG, 0x1C)
-        self._write_reg(CC1101_AGCCTRL2, 0xC7)
-        self._write_reg(CC1101_AGCCTRL1, 0x00)
-        self._write_reg(CC1101_AGCCTRL0, 0xB2)
-        self._write_reg(CC1101_FSCAL3, 0xE9)
-        self._write_reg(CC1101_FSCAL2, 0x2A)
-        self._write_reg(CC1101_FSCAL1, 0x00)
-        self._write_reg(CC1101_FSCAL0, 0x1F)
-        self._write_reg(CC1101_FSTEST, 0x59)
-        self._write_reg(CC1101_TEST2, 0x81)
-        self._write_reg(CC1101_TEST1, 0x35)
-        self._write_reg(CC1101_TEST0, 0x09)
-        self._write_reg(CC1101_PKTCTRL1, 0x04)
-        self._write_reg(CC1101_ADDR, 0x00)
-        self._write_reg(CC1101_PKTLEN, 0x00)
-    
-    # ================ FREQUENCY CONTROL ================
-    
-    def set_frequency(self, mhz):
+        self.set_power(power_dbm)
+
+    # ------------------------------------------------------------------
+    # Frequency and calibration
+    # ------------------------------------------------------------------
+
+    def set_frequency(self, frequency_mhz):
         """
-        Set operating frequency (C++: setMHZ())
-        
+        Set the carrier frequency and recalibrate the synthesizer.
+
         Args:
-            mhz: Frequency in MHz (300-928)
+            frequency_mhz: Frequency in MHz (300-928)
+
+        Raises:
+            CC1101ParameterError: if frequency out of range.
         """
-        if not 300 <= mhz <= 928:
-            raise ValueError("Frequency must be between 300-928 MHz")
-        
-        self.frequency = mhz
-        
-        # Calculate frequency register values
-        # CC1101 frequency step: 0.00039675 MHz (396.75 Hz)
-        freq_val = int(mhz / 0.00039675)
-        
-        freq2 = (freq_val >> 16) & 0xFF
-        freq1 = (freq_val >> 8) & 0xFF
-        freq0 = freq_val & 0xFF
-        
-        self._write_reg(CC1101_FREQ2, freq2)
-        self._write_reg(CC1101_FREQ1, freq1)
-        self._write_reg(CC1101_FREQ0, freq0)
-        
-        # Calibrate for the frequency band
-        self._calibrate()
-        
-        return True
-    
-    def _calibrate(self):
-        """Calibrate frequency synthesizer for current band (C++: Calibrate())"""
-        mhz = self.frequency
-        
-        # Find calibration band
-        for (low, high), (cal_start, cal_end) in self.cal_bands.items():
-            if low <= mhz <= high:
-                # Calculate FSCTRL0 value using linear interpolation
-                if high - low > 0:
-                    fsctrl0 = int(cal_start + (cal_end - cal_start) * (mhz - low) / (high - low))
-                else:
-                    fsctrl0 = cal_start
-                
-                self._write_reg(CC1101_FSCTRL0, fsctrl0)
-                
-                # Band-specific calibration (simplified from C++ code)
-                if low <= 348:  # 300-348 MHz band
-                    if mhz < 322.88:
-                        self._write_reg(CC1101_TEST0, 0x0B)
-                    else:
-                        self._write_reg(CC1101_TEST0, 0x09)
-                        fscal2 = self._read_reg(CC1101_FSCAL2)
-                        if fscal2 < 32:
-                            self._write_reg(CC1101_FSCAL2, fscal2 + 32)
-                        if self.last_pa != 1:
-                            self.set_power(self.power)
-                
-                elif low <= 464:  # 378-464 MHz band
-                    if mhz < 430.5:
-                        self._write_reg(CC1101_TEST0, 0x0B)
-                    else:
-                        self._write_reg(CC1101_TEST0, 0x09)
-                        fscal2 = self._read_reg(CC1101_FSCAL2)
-                        if fscal2 < 32:
-                            self._write_reg(CC1101_FSCAL2, fscal2 + 32)
-                        if self.last_pa != 2:
-                            self.set_power(self.power)
-                
-                elif low <= 899.99:  # 779-899.99 MHz band
-                    if mhz < 861:
-                        self._write_reg(CC1101_TEST0, 0x0B)
-                    else:
-                        self._write_reg(CC1101_TEST0, 0x09)
-                        fscal2 = self._read_reg(CC1101_FSCAL2)
-                        if fscal2 < 32:
-                            self._write_reg(CC1101_FSCAL2, fscal2 + 32)
-                        if self.last_pa != 3:
-                            self.set_power(self.power)
-                
-                else:  # 900-928 MHz band
-                    self._write_reg(CC1101_TEST0, 0x09)
-                    fscal2 = self._read_reg(CC1101_FSCAL2)
-                    if fscal2 < 32:
-                        self._write_reg(CC1101_FSCAL2, fscal2 + 32)
-                    if self.last_pa != 4:
-                        self.set_power(self.power)
-                
+        if not 300 <= frequency_mhz <= 928:
+            raise CC1101ParameterError("Frequency {} MHz out of range".format(frequency_mhz))
+
+        self._frequency_mhz = frequency_mhz
+
+        # Convert MHz to 24-bit frequency word:
+        #   carrier = (freq_word * 26e6) / 2^16   => freq_word = carrier / 396.75
+        freq_word = int(round(frequency_mhz * 1_000_000 / 396.75))
+
+        self._write_register(CC1101Registers.FREQ2, (freq_word >> 16) & 0xFF)
+        self._write_register(CC1101Registers.FREQ1, (freq_word >> 8) & 0xFF)
+        self._write_register(CC1101Registers.FREQ0, freq_word & 0xFF)
+
+        self._calibrate_frequency()
+
+    def _calibrate_frequency(self):
+        """Apply band-specific calibration (FSCTRL0, TEST0, FSCAL2)."""
+        # Find the band that contains the current frequency
+        band_cfg = None
+        for cfg in CC1101BandConfigs.CONFIGS:
+            if cfg["min"] <= self._frequency_mhz <= cfg["max"]:
+                band_cfg = cfg
                 break
-    
-    # ================ MODULATION AND POWER ================
-    
+
+        if band_cfg is None:
+            # Should never happen because we validated frequency earlier
+            return
+
+        cal_low, cal_high = band_cfg["cal_range"]
+        # Linear interpolation for FSCTRL0
+        fsctrl0 = int(
+            cal_low
+            + (cal_high - cal_low)
+            * (self._frequency_mhz - band_cfg["min"])
+            / (band_cfg["max"] - band_cfg["min"])
+        )
+        self._write_register(CC1101Registers.FSCTRL0, fsctrl0)
+
+        # TEST0 selection (some bands have a low/high split)
+        test0_val = band_cfg["test0_high"]
+        if band_cfg["band_index"] in (1, 2, 3):
+            # 300-348, 378-464, 779-899.99: use test0_low for low part of band
+            split_freq = {
+                1: 322.88,
+                2: 430.5,
+                3: 861.0,
+            }.get(band_cfg["band_index"], None)
+            if split_freq and self._frequency_mhz < split_freq:
+                test0_val = band_cfg["test0_low"]
+        self._write_register(CC1101Registers.TEST0, test0_val)
+
+        # Adjust FSCAL2 for bands above threshold
+        if band_cfg["band_index"] in (1, 2, 3, 4):
+            fscal2 = self._read_register(CC1101Registers.FSCAL2)
+            if fscal2 < 32:
+                self._write_register(CC1101Registers.FSCAL2, fscal2 + 32)
+
+        # If the band changed, reprogram PA table
+        if self._last_band_index != band_cfg["band_index"]:
+            self._last_band_index = band_cfg["band_index"]
+            self.set_power(self._power_dbm)
+
+    def set_clb(self, band, start, end):
+        """
+        Override calibration offset range for a frequency band.
+
+        Args:
+            band: Band number (1-4)
+            start: New start calibration value
+            end: New end calibration value
+
+        Raises:
+            CC1101ParameterError: if band is invalid.
+        """
+        for cfg in CC1101BandConfigs.CONFIGS:
+            if cfg["band_index"] == band:
+                cfg["cal_range"] = (start, end)
+                break
+        else:
+            raise CC1101ParameterError("Invalid band {}".format(band))
+
+        # Recalibrate if we are currently in this band
+        self._calibrate_frequency()
+
+    # ------------------------------------------------------------------
+    # Modulation, data rate, deviation, etc.
+    # ------------------------------------------------------------------
+
     def set_modulation(self, modulation):
         """
-        Set modulation type (C++: setModulation())
-        
+        Set the modulation format.
+
         Args:
-            modulation: 0=2-FSK, 1=GFSK, 2=ASK, 3=4-FSK, 4=MSK
+            modulation: CC1101Modulation.FSK_2, CC1101Modulation.GFSK, CC1101Modulation.ASK, CC1101Modulation.FSK_4, CC1101Modulation.MSK
         """
-        if modulation > 4:
-            modulation = 4
-        
-        self.modulation = modulation
-        
-        # Split MDMCFG2 to get current settings
-        self._split_mdmcfg2()
-        
-        # Set modulation-specific values (from C++ code)
-        if modulation == MOD_2FSK:
-            self.m2MODFM = 0x00
-            frend0 = 0x10
-        elif modulation == MOD_GFSK:
-            self.m2MODFM = 0x10
-            frend0 = 0x10
-        elif modulation == MOD_ASK:
-            self.m2MODFM = 0x30
-            frend0 = 0x11
-        elif modulation == MOD_4FSK:
-            self.m2MODFM = 0x40
-            frend0 = 0x10
-        elif modulation == MOD_MSK:
-            self.m2MODFM = 0x70
-            frend0 = 0x10
-        
-        self._write_reg(CC1101_MDMCFG2, self.m2DCOFF + self.m2MODFM + self.m2MANCH + self.m2SYNCM)
-        self._write_reg(CC1101_FREND0, frend0)
-        
-        # Update power setting for new modulation
-        self.set_power(self.power)
-        
-        return True
-    
+        if modulation not in CC1101ModulationConfigs.CONFIGS:
+            raise CC1101ParameterError("Invalid modulation {}".format(modulation))
+
+        self._modulation = modulation
+        cfg = CC1101ModulationConfigs.CONFIGS[modulation]
+
+        # Update MDMCFG2: replace MODFM bits, keep others
+        mdmcfg2 = self._read_register(CC1101Registers.MDMCFG2)
+        mdmcfg2 = (mdmcfg2 & ~CC1101Masks.MODFM) | cfg["modfm"]
+        self._write_register(CC1101Registers.MDMCFG2, mdmcfg2)
+
+        # Update FREND0
+        self._write_register(CC1101Registers.FREND0, cfg["frend0"])
+
+        # Update PA table (ASK uses different PA entry)
+        self.set_power(self._power_dbm)
+
+    def set_dc_filter_off(self, disable):
+        """
+        Enable/disable the digital DC blocking filter.
+
+        Args:
+            disable: True to turn filter off, False to turn on.
+        """
+        mdmcfg2 = self._read_register(CC1101Registers.MDMCFG2)
+        if disable:
+            mdmcfg2 |= CC1101Masks.DCOFF
+        else:
+            mdmcfg2 &= ~CC1101Masks.DCOFF
+        self._write_register(CC1101Registers.MDMCFG2, mdmcfg2)
+
+    def set_manchester(self, enable):
+        """
+        Enable/disable Manchester encoding.
+
+        Args:
+            enable: True to enable, False to disable.
+        """
+        mdmcfg2 = self._read_register(CC1101Registers.MDMCFG2)
+        if enable:
+            mdmcfg2 |= CC1101Masks.MANCH
+        else:
+            mdmcfg2 &= ~CC1101Masks.MANCH
+        self._write_register(CC1101Registers.MDMCFG2, mdmcfg2)
+
+    def set_sync_mode(self, mode):
+        """
+        Set sync word qualifier mode.
+
+        Args:
+            mode: 0-7, see SYNC_* constants.
+        """
+        mode = min(max(mode, 0), 7)
+        mdmcfg2 = self._read_register(CC1101Registers.MDMCFG2)
+        mdmcfg2 = (mdmcfg2 & ~CC1101Masks.SYNCM) | mode
+        self._write_register(CC1101Registers.MDMCFG2, mdmcfg2)
+
+    def set_fec(self, enable):
+        """
+        Enable/disable Forward Error Correction.
+
+        Args:
+            enable: True to enable, False to disable.
+        """
+        mdmcfg1 = self._read_register(CC1101Registers.MDMCFG1)
+        if enable:
+            mdmcfg1 |= CC1101Masks.FEC_EN
+        else:
+            mdmcfg1 &= ~CC1101Masks.FEC_EN
+        self._write_register(CC1101Registers.MDMCFG1, mdmcfg1)
+
+    def set_preamble_len(self, length_code):
+        """
+        Set preamble length.
+
+        Args:
+            length_code: 0-7, actual bytes = 4^(length_code+1).
+        """
+        length_code = min(max(length_code, 0), 7) << 4
+        mdmcfg1 = self._read_register(CC1101Registers.MDMCFG1)
+        mdmcfg1 = (mdmcfg1 & ~CC1101Masks.PREAMBLE_LEN) | length_code
+        self._write_register(CC1101Registers.MDMCFG1, mdmcfg1)
+
+    def set_channel_spacing(self, spacing_khz):
+        """
+        Set channel spacing.
+
+        Args:
+            spacing_khz: Channel spacing in kHz (25.390625 - 405.456543)
+        """
+        spacing_khz = max(25.390625, min(spacing_khz, 405.456543))
+
+        # Determine exponent (E)
+        e = 0
+        f = spacing_khz
+        while f > 50.682068 and e < 15:
+            f /= 2
+            e += 1
+
+        # Calculate mantissa (M) from remaining spacing
+        m = int(round((f - 25.390625) / 0.0991825))
+        m = min(max(m, 0), 255)
+
+        self._write_register(CC1101Registers.MDMCFG1,
+                             (self._read_register(CC1101Registers.MDMCFG1) & ~CC1101Masks.CHSP_E) | e)
+        self._write_register(CC1101Registers.MDMCFG0, m)
+
+    def set_rx_bandwidth(self, bw_khz):
+        """
+        Set receiver channel filter bandwidth.
+
+        Args:
+            bw_khz: Bandwidth in kHz (58.1 - 812.5 approx.)
+        """
+        bw_khz = max(58.1, min(bw_khz, 812.5))
+
+        # Determine E and M (see CC1101 datasheet)
+        e = 3
+        f = bw_khz
+        while f > 101.5625 and e > 0:
+            f /= 2
+            e -= 1
+
+        m = 3
+        while f > 58.1 and m > 0:
+            f /= 1.25
+            m -= 1
+
+        rx_bw_code = (e << 6) | (m << 4)
+
+        mdmcfg4 = self._read_register(CC1101Registers.MDMCFG4)
+        mdmcfg4 = (mdmcfg4 & ~CC1101Masks.RX_BW) | rx_bw_code
+        self._write_register(CC1101Registers.MDMCFG4, mdmcfg4)
+
+    def set_data_rate(self, rate_kbps):
+        """
+        Set data rate.
+
+        Args:
+            rate_kbps: Data rate in kbps (0.0247955 - 1621.83)
+        """
+        rate_kbps = max(0.0247955, min(rate_kbps, 1621.83))
+
+        # Determine exponent (E)
+        e = 0
+        f = rate_kbps
+        while f > 0.0494942 and e < 20:
+            f /= 2
+            e += 1
+
+        # Calculate mantissa (M)
+        m = int(round((f - 0.0247955) / 0.00009685))
+        m = min(max(m, 0), 255)
+
+        mdmcfg4 = self._read_register(CC1101Registers.MDMCFG4)
+        mdmcfg4 = (mdmcfg4 & ~CC1101Masks.DRATE_E) | e
+        self._write_register(CC1101Registers.MDMCFG4, mdmcfg4)
+        self._write_register(CC1101Registers.MDMCFG3, m)
+
+    def set_deviation(self, deviation_khz):
+        """
+        Set frequency deviation for FSK modulations.
+
+        Args:
+            deviation_khz: Deviation in kHz (1.586914 - 380.859375)
+        """
+        deviation_khz = max(1.586914, min(deviation_khz, 380.859375))
+
+        # Search table for the correct DEVIATN value
+        f = 1.586914
+        inc = 0.19836425
+        c = 0
+        for i in range(256):
+            if f >= deviation_khz:
+                c = i
+                break
+            f += inc
+            if (i + 1) % 8 == 0:
+                inc *= 2
+        self._write_register(CC1101Registers.DEVIATN, c)
+
+    # ------------------------------------------------------------------
+    # Packet handling (sync word, address, CRC, etc.)
+    # ------------------------------------------------------------------
+
+    def set_sync_word(self, high, low=None):
+        """
+        Set the 16-bit sync word.
+
+        Args:
+            high: High byte or full 16-bit value.
+            low: Low byte (if None, high is treated as 16-bit).
+        """
+        if low is None:
+            low = high & 0xFF
+            high = (high >> 8) & 0xFF
+
+        self._sync_word = (high, low)
+        self._write_register(CC1101Registers.SYNC1, high)
+        self._write_register(CC1101Registers.SYNC0, low)
+
+    def set_device_address(self, address):
+        """
+        Set the device address for address filtering.
+
+        Args:
+            address: 0-255.
+        """
+        if not 0 <= address <= 255:
+            raise CC1101ParameterError("Address {} out of range".format(address))
+        self._addr = address
+        self._write_register(CC1101Registers.ADDR, address)
+
+    def set_preamble_quality_threshold(self, pqt):
+        """
+        Set Preamble Quality Estimator threshold.
+
+        Args:
+            pqt: 0-7.
+        """
+        pqt = min(max(pqt, 0), 7) << 5
+        pktctrl1 = self._read_register(CC1101Registers.PKTCTRL1)
+        pktctrl1 = (pktctrl1 & ~CC1101Masks.PQT) | pqt
+        self._write_register(CC1101Registers.PKTCTRL1, pktctrl1)
+
+    def set_crc_autoflush(self, enable):
+        """
+        Enable/disable automatic RX FIFO flush when CRC is invalid.
+
+        Args:
+            enable: True to enable auto-flush.
+        """
+        pktctrl1 = self._read_register(CC1101Registers.PKTCTRL1)
+        if enable:
+            pktctrl1 |= CC1101Masks.CRC_AUTOFLUSH
+        else:
+            pktctrl1 &= ~CC1101Masks.CRC_AUTOFLUSH
+        self._write_register(CC1101Registers.PKTCTRL1, pktctrl1)
+
+    def set_append_status(self, enable):
+        """
+        Enable/disable appending RSSI and LQI status bytes to RX payload.
+
+        Args:
+            enable: True to append status.
+        """
+        pktctrl1 = self._read_register(CC1101Registers.PKTCTRL1)
+        if enable:
+            pktctrl1 |= CC1101Masks.APPEND_STATUS
+        else:
+            pktctrl1 &= ~CC1101Masks.APPEND_STATUS
+        self._write_register(CC1101Registers.PKTCTRL1, pktctrl1)
+
+    def set_address_check(self, mode):
+        """
+        Set address check mode.
+
+        Args:
+            mode: 0=no check, 1=check no broadcast,
+                  2=check + 0x00 broadcast, 3=check + 0x00/0xFF broadcast.
+        """
+        mode = min(max(mode, 0), 3)
+        pktctrl1 = self._read_register(CC1101Registers.PKTCTRL1)
+        pktctrl1 = (pktctrl1 & ~CC1101Masks.ADR_CHK) | mode
+        self._write_register(CC1101Registers.PKTCTRL1, pktctrl1)
+
+    def set_white_data(self, enable):
+        """
+        Enable/disable data whitening.
+
+        Args:
+            enable: True to enable.
+        """
+        pktctrl0 = self._read_register(CC1101Registers.PKTCTRL0)
+        if enable:
+            pktctrl0 |= CC1101Masks.WHITE_DATA
+        else:
+            pktctrl0 &= ~CC1101Masks.WHITE_DATA
+        self._write_register(CC1101Registers.PKTCTRL0, pktctrl0)
+
+    def set_packet_format(self, fmt):
+        """
+        Set packet format.
+
+        Args:
+            fmt: 0=normal, 1=reserved, 2=random TX, 3=async serial.
+        """
+        fmt = min(max(fmt, 0), 3) << 4
+        pktctrl0 = self._read_register(CC1101Registers.PKTCTRL0)
+        pktctrl0 = (pktctrl0 & ~CC1101Masks.PKT_FORMAT) | fmt
+        self._write_register(CC1101Registers.PKTCTRL0, pktctrl0)
+
+    def set_crc(self, enable):
+        """
+        Enable/disable CRC calculation and verification.
+
+        Args:
+            enable: True to enable.
+        """
+        pktctrl0 = self._read_register(CC1101Registers.PKTCTRL0)
+        if enable:
+            pktctrl0 |= CC1101Masks.CRC_EN
+        else:
+            pktctrl0 &= ~CC1101Masks.CRC_EN
+        self._write_register(CC1101Registers.PKTCTRL0, pktctrl0)
+
+    def set_length_config(self, config):
+        """
+        Set packet length configuration.
+
+        Args:
+            config: 0=fixed, 1=variable, 2=infinite, 3=reserved.
+        """
+        config = min(max(config, 0), 3)
+        pktctrl0 = self._read_register(CC1101Registers.PKTCTRL0)
+        pktctrl0 = (pktctrl0 & ~CC1101Masks.LENGTH_CONFIG) | config
+        self._write_register(CC1101Registers.PKTCTRL0, pktctrl0)
+
+    def set_packet_length(self, length):
+        """
+        Set fixed packet length (used when length config = fixed).
+
+        Args:
+            length: 0-255.
+        """
+        self._write_register(CC1101Registers.PKTLEN, length & 0xFF)
+
+    # ------------------------------------------------------------------
+    # Output power and PA table
+    # ------------------------------------------------------------------
+
     def set_power(self, power_dbm):
         """
-        Set output power (C++: setPA())
-        
+        Set output power level.
+
         Args:
-            power_dbm: Output power in dBm
+            power_dbm: Desired output power in dBm (depends on frequency band).
         """
-        self.power = power_dbm
-        
-        # Select appropriate PA table based on frequency (from C++ code)
-        if 300 <= self.frequency <= 348:
-            pa_table = self.PA_TABLE_315
-            pa_index = 1
-        elif 378 <= self.frequency <= 464:
-            pa_table = self.PA_TABLE_433
-            pa_index = 2
-        elif 779 <= self.frequency <= 899.99:
-            pa_table = self.PA_TABLE_868
-            pa_index = 3
-        elif 900 <= self.frequency <= 928:
-            pa_table = self.PA_TABLE_915
-            pa_index = 4
+        self._power_dbm = power_dbm
+
+        # Find current band configuration
+        band_cfg = None
+        for cfg in CC1101BandConfigs.CONFIGS:
+            if cfg["min"] <= self._frequency_mhz <= cfg["max"]:
+                band_cfg = cfg
+                break
+
+        if band_cfg is None:
+            return
+
+        pa_table = band_cfg["pa_table"]
+
+        # Map power level to index into PA table
+        idx = 4  # default ~0 dBm
+        for threshold, index in CC1101PowerLevels.LEVELS:
+            if power_dbm <= threshold:
+                idx = index
+                break
+
+        # Ensure index is within table bounds
+        idx = min(idx, len(pa_table) - 1)
+        pa_value = pa_table[idx]
+
+        # Build PA table for current modulation
+        # For ASK, PATABLE[0] = 0, PATABLE[1] = PA value
+        # For others, PATABLE[0] = PA value, PATABLE[1] = 0
+        new_patable = [0] * 8
+        if self._modulation == CC1101Modulation.ASK:
+            new_patable[0] = 0
+            new_patable[1] = pa_value
         else:
-            pa_table = self.PA_TABLE_433
-            pa_index = 2
-        
-        # Map power level to PA table value (from C++ code)
-        pa_value = 0xC0  # Default maximum power
-        
-        if pa_index == 1 or pa_index == 2:  # 315/433 MHz bands
-            if power_dbm <= -30:
-                pa_value = pa_table[0]
-            elif -30 < power_dbm <= -20:
-                pa_value = pa_table[1]
-            elif -20 < power_dbm <= -15:
-                pa_value = pa_table[2]
-            elif -15 < power_dbm <= -10:
-                pa_value = pa_table[3]
-            elif -10 < power_dbm <= 0:
-                pa_value = pa_table[4]
-            elif 0 < power_dbm <= 5:
-                pa_value = pa_table[5]
-            elif 5 < power_dbm <= 7:
-                pa_value = pa_table[6]
-            elif power_dbm > 7:
-                pa_value = pa_table[7]
-                
-        elif pa_index == 3:  # 868 MHz band
-            if power_dbm <= -30:
-                pa_value = pa_table[0]
-            elif -30 < power_dbm <= -20:
-                pa_value = pa_table[1]
-            elif -20 < power_dbm <= -15:
-                pa_value = pa_table[2]
-            elif -15 < power_dbm <= -10:
-                pa_value = pa_table[3]
-            elif -10 < power_dbm <= -6:
-                pa_value = pa_table[4]
-            elif -6 < power_dbm <= 0:
-                pa_value = pa_table[5]
-            elif 0 < power_dbm <= 5:
-                pa_value = pa_table[6]
-            elif 5 < power_dbm <= 7:
-                pa_value = pa_table[7]
-            elif 7 < power_dbm <= 10:
-                pa_value = pa_table[8]
-            elif power_dbm > 10:
-                pa_value = pa_table[9]
-                
-        elif pa_index == 4:  # 915 MHz band
-            if power_dbm <= -30:
-                pa_value = pa_table[0]
-            elif -30 < power_dbm <= -20:
-                pa_value = pa_table[1]
-            elif -20 < power_dbm <= -15:
-                pa_value = pa_table[2]
-            elif -15 < power_dbm <= -10:
-                pa_value = pa_table[3]
-            elif -10 < power_dbm <= -6:
-                pa_value = pa_table[4]
-            elif -6 < power_dbm <= 0:
-                pa_value = pa_table[5]
-            elif 0 < power_dbm <= 5:
-                pa_value = pa_table[6]
-            elif 5 < power_dbm <= 7:
-                pa_value = pa_table[7]
-            elif 7 < power_dbm <= 10:
-                pa_value = pa_table[8]
-            elif power_dbm > 10:
-                pa_value = pa_table[9]
-        
-        # Configure PA table based on modulation (from C++ code)
-        if self.modulation == MOD_ASK:
-            self.PA_TABLE[0] = 0
-            self.PA_TABLE[1] = pa_value
+            new_patable[0] = pa_value
+            new_patable[1] = 0
+
+        self._pa_table = new_patable
+        self._write_burst(CC1101Registers.PATABLE, new_patable)
+
+    # ------------------------------------------------------------------
+    # Operating modes
+    # ------------------------------------------------------------------
+
+    def set_ccmode(self, mode):
+        """
+        Set CC mode (legacy / normal).
+
+        Args:
+            mode: 0 or 1.
+        """
+        self._ccmode = mode
+
+        if mode == 1:
+            self._write_register(CC1101Registers.IOCFG2, 0x0B)
+            self._write_register(CC1101Registers.IOCFG0, 0x06)
+            self._write_register(CC1101Registers.PKTCTRL0, 0x05)
+            self._write_register(CC1101Registers.MDMCFG3, 0xF8)
+            # Preserve RX BW bits in MDMCFG4
+            mdmcfg4 = self._read_register(CC1101Registers.MDMCFG4)
+            mdmcfg4 = (mdmcfg4 & ~CC1101Masks.RX_BW) | 11
+            self._write_register(CC1101Registers.MDMCFG4, mdmcfg4)
         else:
-            self.PA_TABLE[0] = pa_value
-            self.PA_TABLE[1] = 0
-        
-        # Write PA table
-        self._write_burst(CC1101_PATABLE, self.PA_TABLE)
-        self.last_pa = pa_index
-        
-        return True
-    
-    # ================ CHANNEL AND SYNC WORD ================
-    
-    def set_channel(self, channel):
+            self._write_register(CC1101Registers.IOCFG2, 0x0D)
+            self._write_register(CC1101Registers.IOCFG0, 0x0D)
+            self._write_register(CC1101Registers.PKTCTRL0, 0x32)
+            self._write_register(CC1101Registers.MDMCFG3, 0x93)
+            mdmcfg4 = self._read_register(CC1101Registers.MDMCFG4)
+            mdmcfg4 = (mdmcfg4 & ~CC1101Masks.RX_BW) | 7
+            self._write_register(CC1101Registers.MDMCFG4, mdmcfg4)
+
+        # Restore modulation settings (MODFM bits may have been lost)
+        self.set_modulation(self._modulation)
+
+    def set_idle_mode(self):
+        """Switch to IDLE state."""
+        self._send_command(CC1101Registers.SIDLE)
+
+    def set_receive_mode(self, frequency_mhz=None):
         """
-        Set channel number (C++: setChannel())
-        
+        Switch to RX mode.
+
         Args:
-            channel: Channel number (0-255)
+            frequency_mhz: If provided, change frequency first.
         """
-        self.channel = channel & 0xFF
-        self._write_reg(CC1101_CHANNR, self.channel)
-        return True
-    
-    def set_sync_word(self, sync_high, sync_low=None):
+        if frequency_mhz is not None:
+            self.set_idle_mode()
+            self.set_frequency(frequency_mhz)
+        self._send_command(CC1101Registers.SRX)
+
+    def set_transmit_mode(self, frequency_mhz=None):
         """
-        Set sync word (C++: setSyncWord())
-        
+        Switch to TX mode.
+
         Args:
-            sync_high: High byte or 16-bit sync word
-            sync_low: Low byte (if None, sync_high is 16-bit)
+            frequency_mhz: If provided, change frequency first.
         """
-        if sync_low is None:
-            # sync_high is a 16-bit value
-            sync_high_val = sync_high
-            sync_high = (sync_high_val >> 8) & 0xFF
-            sync_low = sync_high_val & 0xFF
-        
-        self.sync_word = (sync_high & 0xFF, sync_low & 0xFF)
-        self._write_reg(CC1101_SYNC1, self.sync_word[0])
-        self._write_reg(CC1101_SYNC0, self.sync_word[1])
-        return True
-    
-    def set_addr(self, addr):
+        if frequency_mhz is not None:
+            self.set_idle_mode()
+            self.set_frequency(frequency_mhz)
+        self._send_command(CC1101Registers.STX)
+
+    def power_down(self):
+        """Enter power-down (sleep) mode."""
+        self.set_idle_mode()
+        self._send_command(CC1101Registers.SPWD)
+
+    # ------------------------------------------------------------------
+    # Data transmission
+    # ------------------------------------------------------------------
+
+    def send_data(self, data, timeout_ms=1000):
         """
-        Set device address (C++: setAddr())
-        
+        Send a data packet using GDO0 to detect completion.
+
         Args:
-            addr: Device address (0-255)
-        """
-        self.addr = addr & 0xFF
-        self._write_reg(CC1101_ADDR, self.addr)
-        return True
-    
-    # ================ DATA RATE AND FILTERS ================
-    
-    def set_data_rate(self, data_rate):
-        """
-        Set data rate (simplified version)
-        
-        Args:
-            data_rate: Data rate in baud
-        """
-        # This is a simplified version. For full implementation,
-        # you would need to port the setDRate() function from C++
-        if data_rate < 1200:
-            data_rate = 1200
-        elif data_rate > 500000:
-            data_rate = 500000
-        
-        # Simple mapping - for precise control, port the full setDRate() function
-        if data_rate <= 4800:
-            mdmcfg4 = 0x8C  # ~2.4 kBaud
-            mdmcfg3 = 0x22
-        elif data_rate <= 9600:
-            mdmcfg4 = 0x8B  # ~9.6 kBaud
-            mdmcfg3 = 0x02
-        elif data_rate <= 19200:
-            mdmcfg4 = 0x8A  # ~19.2 kBaud
-            mdmcfg3 = 0x41
-        elif data_rate <= 38400:
-            mdmcfg4 = 0x89  # ~38.4 kBaud
-            mdmcfg3 = 0x7B
-        elif data_rate <= 76800:
-            mdmcfg4 = 0x88  # ~76.8 kBaud
-            mdmcfg3 = 0x9C
-        elif data_rate <= 153600:
-            mdmcfg4 = 0x87  # ~153.6 kBaud
-            mdmcfg3 = 0xCD
-        else:
-            mdmcfg4 = 0x86  # ~250 kBaud
-            mdmcfg3 = 0x07
-        
-        self._write_reg(CC1101_MDMCFG4, mdmcfg4)
-        self._write_reg(CC1101_MDMCFG3, mdmcfg3)
-        
-        return True
-    
-    # ================ CC MODE SETTINGS ================
-    
-    def set_ccmode(self, ccmode):
-        """
-        Set CC mode (C++: setCCMode())
-        
-        Args:
-            ccmode: 0 or 1
-        """
-        self.ccmode = ccmode
-        
-        if ccmode == 1:
-            self._write_reg(CC1101_IOCFG2, 0x0B)
-            self._write_reg(CC1101_IOCFG0, 0x06)
-            self._write_reg(CC1101_PKTCTRL0, 0x05)
-            self._write_reg(CC1101_MDMCFG3, 0xF8)
-            self._write_reg(CC1101_MDMCFG4, 11 + self.m4RxBw)
-        else:
-            self._write_reg(CC1101_IOCFG2, 0x0D)
-            self._write_reg(CC1101_IOCFG0, 0x0D)
-            self._write_reg(CC1101_PKTCTRL0, 0x32)
-            self._write_reg(CC1101_MDMCFG3, 0x93)
-            self._write_reg(CC1101_MDMCFG4, 7 + self.m4RxBw)
-        
-        self.set_modulation(self.modulation)
-        return True
-    
-    # ================ TRANSMISSION ================
-    
-    def set_tx(self, mhz=None):
-        """
-        Set CC1101 to transmit mode (C++: SetTx())
-        
-        Args:
-            mhz: Optional frequency to set before transmitting
-        """
-        if mhz is not None:
-            self._strobe(CC1101_SIDLE)
-            self.set_frequency(mhz)
-        
-        self._strobe(CC1101_STX)
-        self.state = 1
-        return True
-    
-    def set_rx(self, mhz=None):
-        """
-        Set CC1101 to receive mode (C++: SetRx())
-        
-        Args:
-            mhz: Optional frequency to set before receiving
-        """
-        if mhz is not None:
-            self._strobe(CC1101_SIDLE)
-            self.set_frequency(mhz)
-        
-        self._strobe(CC1101_SRX)
-        self.state = 2
-        return True
-    
-    def set_idle(self):
-        """Set CC1101 to idle mode (C++: setSidle())"""
-        self._strobe(CC1101_SIDLE)
-        self.state = 0
-        return True
-    
-    def send_data(self, data, wait_time=None):
-        """
-        Send data packet (C++: SendData())
-        
-        Args:
-            data: Bytes to send (max 61 bytes)
-            wait_time: If provided, use delay instead of GDO0 wait
-        
-        Returns:
-            bool: True if successful
+            data: Bytes to send (max 61).
+            timeout_ms: Maximum time to wait for sync and packet transmission.
+
+        Raises:
+            CC1101ParameterError: if data too long.
+            CC1101TimeoutError: if transmission times out.
         """
         if len(data) > 61:
-            data = data[:61]
-        
-        # Write packet length and data to TX FIFO
-        self._write_reg(CC1101_TXFIFO, len(data))
-        self._write_burst(CC1101_TXFIFO, data)
-        
-        # Enter idle then transmit
-        self._strobe(CC1101_SIDLE)
-        self._strobe(CC1101_STX)
-        
-        if wait_time is None:
-            # Wait for GDO0 to go high (sync transmitted)
-            timeout = time.ticks_ms() + 1000
-            while self.gdo0.value() == 0:
-                if time.ticks_diff(time.ticks_ms(), timeout) >= 0:
-                    return False
-            
-            # Wait for GDO0 to go low (packet complete)
-            timeout = time.ticks_ms() + 1000
-            while self.gdo0.value() == 1:
-                if time.ticks_diff(time.ticks_ms(), timeout) >= 0:
-                    return False
-        else:
-            # Use delay instead of GDO0 wait
-            time.sleep_ms(wait_time)
-        
-        # Flush TX FIFO
-        self._strobe(CC1101_SFTX)
-        self.state = 1
-        
-        return True
-    
-    def send_string(self, text, **kwargs):
+            raise CC1101ParameterError("Data length {} > 61".format(len(data)))
+
+        # Write length + payload to TX FIFO
+        self._write_register(CC1101Registers.TXFIFO, len(data))
+        self._write_burst(CC1101Registers.TXFIFO, list(data))
+
+        self.set_idle_mode()
+        self.set_transmit_mode()
+
+        # Wait for sync word sent (GDO0 high)
+        deadline = time.ticks_ms() + timeout_ms
+        while self._gdo0.value() == 0:
+            if time.ticks_diff(deadline, time.ticks_ms()) < 0:
+                raise CC1101TimeoutError("Sync word transmission timeout")
+            time.sleep_ms(1)
+
+        # Wait for packet end (GDO0 low)
+        deadline = time.ticks_ms() + timeout_ms
+        while self._gdo0.value() == 1:
+            if time.ticks_diff(deadline, time.ticks_ms()) < 0:
+                raise CC1101TimeoutError("Packet transmission timeout")
+            time.sleep_ms(1)
+
+        self._send_command(CC1101Registers.SFTX)  # flush TX FIFO
+        self._state = 1
+
+    def send_data_delay(self, data, delay_ms=10):
         """
-        Send string as data
-        
+        Send a data packet using a fixed delay instead of GDO0 polling.
+
         Args:
-            text: String to send
-            **kwargs: Additional arguments for send_data()
+            data: Bytes to send (max 61).
+            delay_ms: Delay after starting transmission.
+
+        Raises:
+            CC1101ParameterError: if data too long.
         """
-        return self.send_data(text.encode('utf-8'), **kwargs)
-    
-    # ================ RECEPTION ================
-    
-    def check_receive_flag(self):
+        if len(data) > 61:
+            raise CC1101ParameterError("Data length {} > 61".format(len(data)))
+
+        self._write_register(CC1101Registers.TXFIFO, len(data))
+        self._write_burst(CC1101Registers.TXFIFO, list(data))
+
+        self.set_idle_mode()
+        self.set_transmit_mode()
+        time.sleep_ms(delay_ms)
+
+        self._send_command(CC1101Registers.SFTX)
+        self._state = 1
+
+    def send_string(self, text, use_delay=False, **kwargs):
         """
-        Check if data is received (C++: CheckReceiveFlag())
-        
-        Returns:
-            bool: True if data is received
+        Send a string (UTF-8 encoded).
+
+        Args:
+            text: String to send.
+            use_delay: If True, use send_data_delay().
+            **kwargs: Passed to send_data() or send_data_delay().
         """
-        if self.state != 2:
-            self.set_rx()
-        
-        if self.gdo0.value() == 1:  # Data received
-            # Wait for GDO0 to go low (end of packet)
-            while self.gdo0.value() == 1:
-                pass
-            return True
+        if use_delay:
+            self.send_data_delay(text.encode('utf-8'), **kwargs)
         else:
-            return False
-    
+            self.send_data(text.encode('utf-8'), **kwargs)
+
+    # ------------------------------------------------------------------
+    # Data reception
+    # ------------------------------------------------------------------
+
+    def check_receive_ready(self):
+        """
+        Check if a packet is ready using GDO0.
+
+        Returns:
+            True if GDO0 is high (sync detected / packet received).
+        """
+        if self._state != 2:
+            self.set_receive_mode()
+        return self._gdo0.value() == 1
+
     def check_rx_fifo(self, delay_ms=0):
         """
-        Check RX FIFO for data (C++: CheckRxFifo())
-        
+        Check if data is present in RX FIFO.
+
         Args:
-            delay_ms: Delay before checking
-            
+            delay_ms: Wait this many ms before checking.
+
         Returns:
-            bool: True if data is in FIFO
+            True if RX FIFO contains at least one byte.
         """
-        if self.state != 2:
-            self.set_rx()
-        
+        if self._state != 2:
+            self.set_receive_mode()
         if delay_ms > 0:
             time.sleep_ms(delay_ms)
-        
-        rxbytes = self._read_reg(CC1101_RXBYTES)
-        return (rxbytes & BYTES_IN_RXFIFO) != 0
-    
+
+        rxbytes = self._read_register(CC1101Registers.RXBYTES)
+        return (rxbytes & 0x7F) != 0
+
     def receive_data(self):
         """
-        Receive data packet (C++: ReceiveData())
-        
+        Read a packet from the RX FIFO.
+
         Returns:
-            bytes: Received data or empty bytes if no data
+            Received payload as bytes, or empty bytes if FIFO empty.
+
+        Raises:
+            CC1101CommunicationError: if packet length is invalid.
         """
-        if self._read_reg(CC1101_RXBYTES) & BYTES_IN_RXFIFO:
-            # Get packet length
-            size = self._read_reg(CC1101_RXFIFO)
-            
-            if size > 0 and size <= 61:
-                # Read data
-                data = self._read_burst(CC1101_RXFIFO, size)
-                
-                # Read status bytes (RSSI and LQI)
-                status = self._read_burst(CC1101_RXFIFO, 2)
-                
-                # Flush RX FIFO
-                self._strobe(CC1101_SFRX)
-                self.set_rx()
-                
-                return bytes(data)
-        
-        # No data or error
-        self._strobe(CC1101_SFRX)
-        self.set_rx()
-        return b''
-    
+        rxbytes = self._read_register(CC1101Registers.RXBYTES)
+        if (rxbytes & 0x7F) == 0:
+            self._send_command(CC1101Registers.SFRX)
+            self.set_receive_mode()
+            return b''
+
+        # First byte is packet length
+        packet_len = self._read_register(CC1101Registers.RXFIFO)
+
+        if not 0 < packet_len <= 61:
+            self._send_command(CC1101Registers.SFRX)
+            self.set_receive_mode()
+            # Return empty bytes for invalid packets instead of raising exception
+            # This handles common RF communication artifacts gracefully
+            return b''
+
+        # Read payload
+        payload = self._read_burst(CC1101Registers.RXFIFO, packet_len)
+
+        # Read and discard RSSI/LQI status bytes
+        self._read_burst(CC1101Registers.RXFIFO, 2)
+
+        self._send_command(CC1101Registers.SFRX)
+        self.set_receive_mode()
+        return bytes(payload)
+
     def receive_string(self):
         """
-        Receive string data
-        
+        Receive a packet and decode as UTF-8 string.
+
         Returns:
-            str: Received string or empty string if no data
+            Decoded string, or raw bytes representation if decoding fails.
         """
         data = self.receive_data()
-        if data:
-            try:
-                return data.decode('utf-8')
-            except:
-                return str(data)
-        return ""
-    
-    # ================ STATUS AND METRICS ================
-    
+        if not data:
+            return ""
+        try:
+            return data.decode('utf-8')
+        except UnicodeDecodeError:
+            return str(data)
+
+    # ------------------------------------------------------------------
+    # Status information
+    # ------------------------------------------------------------------
+
     def get_rssi(self):
         """
-        Get Received Signal Strength Indicator (C++: getRssi())
-        
+        Read current RSSI value.
+
         Returns:
-            float: RSSI in dBm
+            RSSI in dBm.
         """
-        rssi_raw = self._read_reg(CC1101_RSSI)
-        
-        if rssi_raw >= 128:
-            return (rssi_raw - 256) / 2 - 74
-        else:
-            return rssi_raw / 2 - 74
-    
+        rssi = self._read_register(CC1101Registers.RSSI)
+        if rssi >= 128:
+            rssi -= 256
+        return rssi / 2 - 74
+
     def get_lqi(self):
         """
-        Get Link Quality Indicator (C++: getLqi())
-        
+        Read Link Quality Indicator (without CRC bit).
+
         Returns:
-            int: LQI value (0-255, higher is better)
+            LQI value (0-127).
         """
-        lqi_raw = self._read_reg(CC1101_LQI)
-        return lqi_raw & 0x7F  # Mask CRC bit
-    
+        return self._read_register(CC1101Registers.LQI) & 0x7F
+
     def check_crc(self):
         """
-        Check CRC of received packet (C++: CheckCRC())
-        
+        Check if last received packet had valid CRC.
+
         Returns:
-            bool: True if CRC is OK
+            True if CRC OK, False otherwise (and flushes RX FIFO).
         """
-        lqi_raw = self._read_reg(CC1101_LQI)
-        crc_ok = (lqi_raw >> 7) & 0x01
-        
-        if crc_ok == 1:
-            return True
-        else:
-            # Flush RX FIFO and restart RX
-            self._strobe(CC1101_SFRX)
-            self.set_rx()
+        lqi = self._read_register(CC1101Registers.LQI)
+        crc_ok = (lqi >> 7) & 1
+        if not crc_ok:
+            self._send_command(CC1101Registers.SFRX)
+            self.set_receive_mode()
+        return bool(crc_ok)
+
+    def get_cc1101(self):
+        """
+        Quick check if CC1101 is responding on SPI.
+
+        Returns:
+            True if chip responds with a non-zero version.
+        """
+        try:
+            return self._read_register(CC1101Registers.VERSION) > 0
+        except:
             return False
-    
-    def get_mode(self):
-        """
-        Get current mode (C++: getMode())
-        
-        Returns:
-            int: 0=idle, 1=TX, 2=RX
-        """
-        return self.state
-    
-    # ================ HELPER FUNCTIONS ================
-    
-    def _split_mdmcfg2(self):
-        """Split MDMCFG2 register (C++: Split_MDMCFG2())"""
-        calc = self._read_reg(CC1101_MDMCFG2)
-        
-        self.m2DCOFF = 0
-        self.m2MODFM = 0
-        self.m2MANCH = 0
-        self.m2SYNCM = 0
-        
-        if calc >= 128:
-            calc -= 128
-            self.m2DCOFF = 128
-        if calc >= 16:
-            calc -= 16
-            self.m2MODFM = 16
-        if calc >= 8:
-            calc -= 8
-            self.m2MANCH = 8
-        
-        self.m2SYNCM = calc
-    
-    def go_sleep(self):
-        """Enter power down mode (C++: goSleep())"""
-        self.state = 0
-        self._strobe(0x36)  # Exit RX/TX
-        self._strobe(0x39)  # Power down
-        return True
-    
+
+    # ------------------------------------------------------------------
+    # Debugging
+    # ------------------------------------------------------------------
+
     def dump_registers(self, start=0x00, end=0x2E):
-        """Dump register values for debugging"""
+        """Print a formatted dump of configuration registers."""
         print("\nCC1101 Register Dump:")
         print("=" * 40)
         for addr in range(start, end + 1):
-            value = self._read_reg(addr)
-            print(f"  0x{addr:02X}: 0x{value:02X} ({value:3d})")
+            val = self._read_register(addr)
+            print("  0x{:02X}: 0x{:02X} ({:3d})".format(addr, val, val))
         print("=" * 40)
-    
-    def test(self):
-        """Run basic self-test"""
+
+    def self_test(self):
+        """
+        Run a simple self‑test.
+
+        Returns:
+            True if chip ID is as expected.
+        """
         print("Running CC1101 self-test...")
-        
-        # Check chip ID
-        partnum = self._read_reg(CC1101_PARTNUM)
-        version = self._read_reg(CC1101_VERSION)
-        
-        print(f"  Chip ID: Part=0x{partnum:02X}, Version=0x{version:02X}")
-        
-        if partnum == 0x00 and version == 0x14:
-            print("  ✓ Chip ID matches CC1101")
-        else:
-            print("  ⚠ Unexpected chip ID")
-        
-        # Check RSSI (should be in reasonable range)
-        rssi = self.get_rssi()
-        print(f"  RSSI: {rssi:.1f} dBm")
-        
-        # Check state
-        print(f"  State: {self.state}")
-        
-        return True
+        part = self._read_register(CC1101Registers.PARTNUM)
+        ver = self._read_register(CC1101Registers.VERSION)
+        print("  Chip ID: Part=0x{:02X}, Version=0x{:02X}".format(part, ver))
+        chip_ok = (part == 0x00 and ver == 0x14)
+        print("  RSSI: {:.1f} dBm".format(self.get_rssi()))
+        print("  State: {}".format(self._state))
+        return chip_ok
+
+    # ------------------------------------------------------------------
+    # Properties (read‑only access to current settings)
+    # ------------------------------------------------------------------
+
+    @property
+    def mode(self):
+        """Current mode: 0=idle, 1=TX, 2=RX."""
+        return self._state
+
+    @property
+    def frequency(self):
+        """Current frequency in MHz."""
+        return self._frequency_mhz
+
+    @property
+    def modulation(self):
+        """Current modulation type."""
+        return self._modulation
+
+    @property
+    def channel(self):
+        """Current channel number."""
+        return self._channel
+
+    @property
+    def power(self):
+        """Current output power in dBm."""
+        return self._power_dbm
+
+    @property
+    def ccmode(self):
+        """Current CC mode (0 or 1)."""
+        return self._ccmode

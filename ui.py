@@ -5,7 +5,7 @@ Handles menus, user input, and display formatting
 
 import sys
 import os
-from cc1101 import MOD_GFSK, MOD_ASK, MOD_MSK
+from cc1101_constants import CC1101Modulation
 
 
 class UI:
@@ -92,11 +92,11 @@ class UI:
     @staticmethod
     def modulation_to_string(mod):
         """Convert modulation constant to string"""
-        if mod == MOD_GFSK:
+        if mod == CC1101Modulation.GFSK:
             return "GFSK"
-        elif mod == MOD_ASK:
+        elif mod == CC1101Modulation.ASK:
             return "ASK/OOK"
-        elif mod == MOD_MSK:
+        elif mod == CC1101Modulation.MSK:
             return "MSK"
         else:
             return f"Unknown ({mod})"
@@ -191,13 +191,13 @@ class UI:
         choice = UI.get_choice("Select option", [1, 2, 3, 4])
         
         if choice == '1':
-            config.set_modulation(MOD_GFSK)
+            config.set_modulation(CC1101Modulation.GFSK)
             return True
         elif choice == '2':
-            config.set_modulation(MOD_ASK)
+            config.set_modulation(CC1101Modulation.ASK)
             return True
         elif choice == '3':
-            config.set_modulation(MOD_MSK)
+            config.set_modulation(CC1101Modulation.MSK)
             return True
             
         return False
