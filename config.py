@@ -1,6 +1,9 @@
 """
-Configuration Management for CC1101 Sniffer
-Handles loading and saving settings to settings.toml
+Persistent configuration management for the CC1101 RF sniffer.
+
+Settings are stored in a TOML‑like file (settings.toml) and can be
+loaded, modified, and saved. Defaults are provided for frequency and
+modulation.
 """
 
 import os
@@ -8,57 +11,53 @@ from cc1101_constants import CC1101Modulation
 
 
 class Config:
-    """Manage persistent configuration settings"""
-    
+    """Stores and persists user settings (frequency, modulation)."""
+
     SETTINGS_FILE = "settings.toml"
-    
-    # Default settings
+
+    # Defaults
     DEFAULT_FREQUENCY = 433920000  # 433.92 MHz
     DEFAULT_MODULATION = CC1101Modulation.ASK
-    
+
     # Preset frequencies (in Hz)
     FREQ_433_92 = 433920000
-    FREQ_868_3 = 868300000
-    FREQ_915_0 = 915000000
-    
+    FREQ_868_3  = 868300000
+    FREQ_915_0  = 915000000
+
     def __init__(self):
         self.frequency = self.DEFAULT_FREQUENCY
         self.modulation = self.DEFAULT_MODULATION
         self.load()
-        
+
     def load(self):
-        """Load settings from settings.toml file"""
+        """Read settings from SETTINGS_FILE; use defaults if file missing or corrupt."""
         try:
             if self.SETTINGS_FILE not in os.listdir():
-                # File doesn't exist, use defaults
                 return
-                
+
             with open(self.SETTINGS_FILE, 'r') as f:
                 for line in f:
                     line = line.strip()
-                    
-                    # Skip empty lines and comments
+
                     if not line or line.startswith('#'):
                         continue
-                        
-                    # Parse key = value
+
                     if '=' in line:
                         key, value = line.split('=', 1)
                         key = key.strip()
                         value = value.strip().strip('"\'')
-                        
+
                         if key == 'frequency':
                             try:
                                 self.frequency = int(value)
                             except ValueError:
                                 pass
-                                
+
                         elif key == 'modulation':
-                            # Map old constant names to new ones
+                            # Maintain compatibility with older constant names
                             if value == 'MOD_ASK_OOK':
                                 value = 'MOD_ASK'
                             try:
-                                # Convert string to integer value
                                 if value == 'MOD_GFSK' or value == '1':
                                     self.modulation = CC1101Modulation.GFSK
                                 elif value == 'MOD_ASK' or value == '2':
@@ -69,32 +68,30 @@ class Config:
                                     self.modulation = int(value)
                             except (ValueError, TypeError):
                                 pass
-                                
+
         except Exception as e:
             print(f"Error loading settings: {e}")
-            # Use defaults on error
-            
+
     def save(self):
-        """Save current settings to settings.toml file"""
+        """Write current settings to SETTINGS_FILE."""
         try:
             with open(self.SETTINGS_FILE, 'w') as f:
                 f.write("# CC1101 RF Sniffer Configuration\n")
                 f.write(f'frequency = {self.frequency}\n')
                 f.write(f'modulation = "{self.modulation}"\n')
-                
         except Exception as e:
             print(f"Error saving settings: {e}")
-            
+
     def get_frequency_mhz(self):
-        """Get frequency in MHz as a formatted string"""
+        """Return the frequency as a formatted MHz string (e.g. '433.92')."""
         return f"{self.frequency / 1000000:.2f}"
-    
+
     def set_frequency_preset(self, preset_num):
         """
-        Set frequency from preset
-        
+        Select one of the three predefined frequencies.
+
         Args:
-            preset_num: 1 = 433.92 MHz, 2 = 868.3 MHz, 3 = 915 MHz
+            preset_num: 1 = 433.92 MHz, 2 = 868.3 MHz, 3 = 915 MHz
         """
         if preset_num == 1:
             self.frequency = self.FREQ_433_92
@@ -102,25 +99,24 @@ class Config:
             self.frequency = self.FREQ_868_3
         elif preset_num == 3:
             self.frequency = self.FREQ_915_0
-            
+
     def set_custom_frequency(self, freq_mhz):
         """
-        Set custom frequency in MHz
-        
-        Args:
-            freq_mhz: Frequency in MHz (e.g., 433.92)
+        Set an arbitrary frequency (in MHz, e.g. 433.92).
+
+        The value is stored as integer Hz.
         """
-        self.frequency = int(freq_mhz * 1000000)
-    
+        self.frequency = int(freq_mhz * 1_000_000)
+
     def set_modulation(self, modulation):
         """
-        Set modulation type
-        
+        Change the modulation format.
+
         Args:
-            modulation: Modulation constant (CC1101Modulation.GFSK, CC1101Modulation.ASK, etc.)
+            modulation: One of CC1101Modulation.GFSK, .ASK, .MSK, etc.
         """
         self.modulation = modulation
 
 
-# Global configuration instance
+# Global singleton instance for easy import
 config = Config()

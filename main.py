@@ -1,8 +1,8 @@
 """
-CC1101 + RP2040 RF Packet Sniffer
-Main Application Entry Point
+CC1101 + RP2040 RF Packet Sniffer – Main Application.
 
-Captures over-the-air packets and writes them to PCAP files.
+Provides a menu‑driven interface for configuring the radio,
+capturing packets, and saving them in PCAP format.
 """
 
 import time
@@ -14,27 +14,25 @@ from ui import UI
 
 
 class RFSniffer:
-    """RF Packet Sniffer Application"""
-    
+    """Orchestrates hardware initialisation, user interaction, and capture."""
+
     def __init__(self):
-        """Initialize the sniffer application"""
         self.radio = None
         self.running = True
-        
+
     def init_hardware(self):
-        """Initialize CC1101 hardware"""
+        """Create CC1101 instance and apply persisted configuration."""
         self.radio = CC1101(
             spi_id=0,
             sck=2,    # GP2
             mosi=3,   # GP3
             miso=4,   # GP4
             cs=5,     # GP5
-            gdo0=6,   # GP6
-            gdo2=7    # GP7
+            gdo0=6,   # GP6 – used for packet ready detection
+            gdo2=7,   # GP7 – used for chip ready after reset
         )
-        
-        # Initialize and configure the radio with current settings
-        freq_mhz = config.frequency / 1000000.0  # Convert Hz to MHz
+
+        freq_mhz = config.frequency / 1_000_000.0
         try:
             self.radio.initialize(
                 frequency_mhz=freq_mhz,
@@ -47,32 +45,28 @@ class RFSniffer:
             print(f"Warning: {e}")
             print("Continuing without CC1101 initialization...")
         time.sleep(1)
-            
+
     def start_capture(self):
-        """Start packet capture"""
-        # Get capture parameters
+        """Run a packet capture session and write to a PCAP file."""
         duration, filename = UI.get_capture_params()
-        
         if filename is None:
-            return  # User cancelled
-            
+            return
+
         print(f"\nStarting capture to {filename}...")
         time.sleep(1)
-        
-        # Open PCAP file
+
         pcap = PCAPWriter(filename, flush_interval=10)
         pcap.open()
-        
+
         try:
-            # Enter RX mode (updated method name)
             self.radio.set_receive_mode()
-            
+
             start_time = time.time()
             last_stats_update = time.time()
-            
+
             print("─" * 20 + " Capturing " + "─" * 20)
             print(f" Frequency     : {config.get_frequency_mhz()} MHz")
-            print(f" Modulation    : {config.modulation}")
+            print(f" Modulation    : {UI.modulation_to_string(config.modulation)}")
             print(f" Packets       : 0")
             print(f" Packets/sec   : 0.00")
             print(f" Bytes captured: 0")
@@ -82,102 +76,84 @@ class RFSniffer:
             print(" Press Ctrl+C to stop")
 
             while True:
-                # Check duration limit
                 if duration > 0 and (time.time() - start_time) >= duration:
                     break
-                    
-                # Check for packet
+
                 if self.radio.check_rx_fifo():
                     packet = self.radio.receive_data()
-                    
                     if packet:
-                        # Write to PCAP
                         pcap.write_packet(packet)
-                        
-                # Update stats display every second
+
+                # Refresh statistics once per second
                 current_time = time.time()
                 if current_time - last_stats_update >= 1.0:
                     stats = pcap.get_stats()
-                    
-                    # Move cursor up 9 lines to reach first stats line
+
+                    # Move cursor up to overwrite the 9 stats lines
                     print("\033[9A", end="")
-                    
-                    # Reprint stats lines
+
                     print(f" Frequency     : {config.get_frequency_mhz()} MHz")
-                    print(f" Modulation    : {config.modulation}")
+                    print(f" Modulation    : {UI.modulation_to_string(config.modulation)}")
                     print(f" Packets       : {stats['packets']}")
                     print(f" Packets/sec   : {stats['pps']:.2f}")
                     print(f" Bytes captured: {stats['bytes']}")
                     print(f" Elapsed       : {UI.format_time(stats['elapsed'])}")
                     print(f" File          : {filename}")
-                    
-                    # Move cursor back to where it was (just after the prompt)
+
+                    # Move cursor back to the line after the prompt
                     print("\033[2B", end="")
                     print("\r", end="")
-                    
+
                     last_stats_update = current_time
-                    
-                # Small delay to prevent busy-waiting
+
                 time.sleep_ms(10)
-                
+
         except KeyboardInterrupt:
             print("\n\nStopping capture...")
-            
+
         finally:
-            # Exit RX mode and return to idle (updated method name)
             self.radio.set_idle_mode()
-            
-            # Close PCAP file
             pcap.close()
-            
-            # Show completion message
             stats = pcap.get_stats()
             UI.show_capture_complete(filename, stats)
-            
+
     def config_menu(self):
-        """Configuration menu"""
+        """Handle the configuration sub‑menu (frequency, modulation, save)."""
         while True:
             UI.show_config_menu(config)
             choice = UI.get_choice("Select option", [1, 2, 3, 4])
-            
+
             if choice == '1':
-                # Frequency configuration
                 if UI.show_frequency_menu(config):
                     print("Frequency updated")
                     time.sleep(0.5)
-                    
+
             elif choice == '2':
-                # Modulation configuration
                 if UI.show_modulation_menu(config):
                     print("Modulation updated")
                     time.sleep(0.5)
-                    
+
             elif choice == '3':
-                # Save and return
                 config.save()
-                
-                # Apply new settings to radio
-                freq_mhz = config.frequency / 1000000.0  # Convert Hz to MHz
+                # Apply new settings to the hardware immediately
+                freq_mhz = config.frequency / 1_000_000.0
                 self.radio.set_frequency(freq_mhz)
                 self.radio.set_modulation(config.modulation)
-                
                 print("Settings saved and applied")
                 time.sleep(1)
                 break
-                
+
             elif choice == '4' or choice is None:
-                # Cancel - reload settings
-                config.load()
+                config.load()   # discard unsaved changes
                 break
-                
+
     def delete_files(self):
-        """Handle file deletion"""
+        """List existing .pcap files and allow deletion."""
         files_to_delete = UI.show_delete_files_menu()
-        
+
         if files_to_delete:
             import os
             deleted_count = 0
-            
             for filename in files_to_delete:
                 try:
                     os.remove(filename)
@@ -185,42 +161,34 @@ class RFSniffer:
                     deleted_count += 1
                 except Exception as e:
                     print(f"Error deleting {filename}: {e}")
-                    
             print(f"\n{deleted_count} file(s) deleted.")
             time.sleep(1.5)
-                
+
     def main_loop(self):
-        """Main application loop"""
+        """Main menu loop until user exits."""
         while self.running:
             UI.show_main_menu(config)
             choice = UI.get_choice("Select option", [1, 2, 3])
-            
+
             if choice == '1':
-                # Start scanning
                 self.start_capture()
-                
             elif choice == '2':
-                # Configuration
                 self.config_menu()
-                
             elif choice == '3':
-                # Delete files
                 self.delete_files()
-                
             elif choice is None:
-                # Ctrl+C pressed
                 self.running = False
-                
+
         print("\nExiting...")
-        
+
     def run(self):
-        """Run the sniffer application"""
+        """Initialise hardware and enter main loop."""
         self.init_hardware()
         self.main_loop()
 
 
 def main():
-    """Application entry point"""
+    """Entry point."""
     sniffer = RFSniffer()
     sniffer.run()
 
